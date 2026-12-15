@@ -238,10 +238,10 @@ svg{display:block}
 .cp-actions{display:flex;flex-direction:column;gap:14px}
 
 /* ---------- "Play with" input-mode picker ---------- */
-.mode-pick{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px;position:relative}
+.mode-pick{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px;position:relative}
 .mode{border-radius:18px;padding:8px 4px;text-align:center;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.22);transition:transform .15s}
 .mode i{display:block;font-style:normal;font-size:24px;line-height:1.2}
-.mode b{display:block;font-size:14px;font-weight:900}
+.mode b{display:block;font-size:13.5px;font-weight:900}
 .mode small{display:block;font-size:10.5px;opacity:.85}
 .mode[aria-pressed="true"]{background:#fff;color:var(--purple-deep);border-color:var(--yellow);transform:translateY(-3px);box-shadow:0 6px 0 rgba(0,0,0,.25)}
 
@@ -283,14 +283,28 @@ svg{display:block}
 .countdown span,.presence{font-size:19px;font-weight:900;background:rgba(20,8,60,.85);padding:10px 18px;border-radius:999px;white-space:nowrap;display:inline-block;margin-top:8px}
 .presence{animation:blink 1.4s ease-in-out infinite}
 
+/* ---------- Floor-mat mode ---------- */
+.mat #cam-video,.mat #game-video{object-fit:contain;background:#0B0425}
+.legend{display:none;flex:none;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.mat .legend{display:grid}
+.chip{position:relative;border-radius:16px;padding:4px 2px 6px;text-align:center;font-weight:900;font-size:clamp(22px,7vw,32px);line-height:1.15;
+  background:var(--c);box-shadow:0 4px 0 rgba(0,0,0,.25),inset 0 2px 0 rgba(255,255,255,.35);text-shadow:0 2px 0 rgba(0,0,0,.25);transition:opacity .3s,transform .3s}
+.chip small{display:block;font-size:10px;letter-spacing:1px;opacity:.9;text-transform:uppercase}
+.chip.no{opacity:.25;transform:scale(.9)}
+.chip.ok{background:#22C55E;transform:scale(1.12);box-shadow:0 0 0 3px #fff,0 0 24px #4ADE80}
+.chip.empty{opacity:.35}
+#cam-box.calibrating{cursor:crosshair;box-shadow:0 0 0 4px var(--cal,#FFD23F),0 18px 40px rgba(0,0,0,.4)}
+.cal-chip{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--c);vertical-align:-2px;margin-right:6px;box-shadow:0 0 0 2px #fff}
+
 /* ---------- Landscape phones: info on the left, play area on the right ---------- */
 @media (orientation:landscape) and (max-height:560px){
-  .game-screen{display:grid;grid-template-columns:minmax(230px,36%) 1fr;grid-template-rows:auto auto auto auto 1fr;column-gap:14px;row-gap:8px}
+  .game-screen{display:grid;grid-template-columns:minmax(230px,36%) 1fr;grid-template-rows:auto auto auto auto auto 1fr;column-gap:14px;row-gap:8px}
   .game-screen>.topbar{grid-column:1;grid-row:1;min-height:44px}
   .game-screen>.stats{grid-column:1;grid-row:2}
   .game-screen>.dots{grid-column:1;grid-row:3}
   .game-screen>.question-card{grid-column:1;grid-row:4}
-  .game-screen>.hint{grid-column:1;grid-row:5;align-self:start;display:block}
+  .game-screen>.legend{grid-column:1;grid-row:5}
+  .game-screen>.hint{grid-column:1;grid-row:6;align-self:start;display:block}
   .game-screen>.stage-wrap{grid-column:2;grid-row:1/-1;min-height:0}
   .game-title{font-size:17px}.icon-btn{width:42px;height:42px}
   .stat-val{font-size:17px}.q-text{font-size:34px}
@@ -385,6 +399,9 @@ svg{display:block}
       <div class="q-text" id="q-text" aria-live="assertive">?</div>
     </div>
 
+    <!-- Floor-mat mode: big number per mat colour, readable from 2–3 m away -->
+    <div class="legend" id="legend" aria-label="Numbers on each coloured circle"></div>
+
     <div class="stage-wrap" id="stage-wrap">
       <!-- Live mirrored camera view (motion modes only) -->
       <video id="game-video" playsinline muted autoplay></video>
@@ -433,6 +450,7 @@ svg{display:block}
       <div class="cam-actions">
         <button class="btn btn-primary btn-block" data-action="cam-start" id="cam-start" disabled>LET'S PLAY
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg></button>
+        <button class="btn btn-secondary btn-block" data-action="cam-redo" id="cam-redo" style="display:none">↺ Mark the mat circles again</button>
         <button class="btn btn-ghost btn-block" data-action="cam-touch">Play with touch instead</button>
       </div>
     </div>
@@ -947,16 +965,47 @@ svg{display:block}
 
   /** Maps a normalized camera point (0–1) to pixels inside a box that shows
    *  the mirrored video with object-fit: cover. */
-  PF.mapToBox = function (nx, ny, vw, vh, bw, bh, mirror) {
-    var scale = Math.max(bw / vw, bh / vh), dw = vw * scale, dh = vh * scale;
+  PF.mapToBox = function (nx, ny, vw, vh, bw, bh, mirror, contain) {
+    var scale = contain ? Math.min(bw / vw, bh / vh) : Math.max(bw / vw, bh / vh), dw = vw * scale, dh = vh * scale;
     var x = mirror ? 1 - nx : nx;
     return { x: (bw - dw) / 2 + x * dw, y: (bh - dh) / 2 + ny * dh };
   };
 
+  /** Inverse of mapToBox: a tap on the box → normalized camera coords (or null if outside the picture). */
+  PF.boxToVideo = function (px, py, vw, vh, bw, bh, mirror, contain) {
+    var scale = contain ? Math.min(bw / vw, bh / vh) : Math.max(bw / vw, bh / vh), dw = vw * scale, dh = vh * scale;
+    var nx = (px - (bw - dw) / 2) / dw, ny = (py - (bh - dh) / 2) / dh;
+    if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return null;
+    return { x: mirror ? 1 - nx : nx, y: ny };
+  };
+
+  /* =============================================================
+     FLOOR MAT – 5 real coloured circles on the floor (paper plates,
+     coloured paper, chalk). The parent marks each circle once in the
+     camera view; feet standing on a circle choose that answer.
+     ============================================================= */
+  var MAT_COLORS = [['Purple', '#8A5CFF'], ['Blue', '#2E8BFF'], ['Yellow', '#FFB800'], ['Orange', '#FF8A00'], ['Pink', '#FF4FA0']];
+  var MatCal = {
+    data: null,            // { pts: [[x,y]×5] normalized camera coords, r: radius as fraction of video width }
+    load: function () { var d = Store.get('mat', null); this.data = d && d.pts && d.pts.length === 5 ? d : null; return this.data; },
+    save: function (pts, vw, vh) {
+      // radius ≈ 42% of the distance to the nearest neighbouring circle (in camera pixels)
+      var min = Infinity;
+      for (var i = 0; i < 5; i++) for (var j = i + 1; j < 5; j++) {
+        var dx = (pts[i][0] - pts[j][0]) * vw, dy = (pts[i][1] - pts[j][1]) * vh;
+        min = Math.min(min, Math.sqrt(dx * dx + dy * dy));
+      }
+      var r = Math.max(0.025, Math.min(0.12, (min * 0.42) / vw));
+      this.data = { pts: pts, r: r }; Store.set('mat', this.data); return this.data;
+    }
+  };
+  PF.MatCal = MatCal;
+
   /* MediaPipe pose landmark indices used per mode */
   var BODY = {
     hands: { points: [[15, 17, 19, 21], [16, 18, 20, 22]], ready: [0, 11, 12, 15, 16] }, // wrist, pinky, index, thumb
-    feet:  { points: [[27, 29, 31], [28, 30, 32]],         ready: [0, 23, 24, 27, 28] }  // ankle, heel, toes
+    feet:  { points: [[27, 29, 31], [28, 30, 32]],         ready: [0, 23, 24, 27, 28] }, // ankle, heel, toes
+    mat:   { points: [[29, 31], [30, 32]],                 ready: [23, 24, 27, 28] }      // heel + toes touch the mat
   };
   function groupPoint(lm, ids) {
     var x = 0, y = 0, n = 0;
@@ -974,7 +1023,7 @@ svg{display:block}
      ============================================================= */
   function MotionInput(stage, zones, cursors) {
     this.stage = stage; this.zones = zones; this.cursors = cursors;
-    this.mode = 'hands'; this.dwell = 650; this.handler = null; this.onPresence = null;
+    this.mode = 'hands'; this.dwell = 650; this.handler = null; this.onPresence = null; this.contain = false;
     this.lastSeen = 0; this.reset();
   }
   MotionInput.prototype.attach = function (handler) { this.handler = handler; this.reset(); };
@@ -987,10 +1036,10 @@ svg{display:block}
   /** One camera frame of landmarks (or null when nobody is visible). */
   MotionInput.prototype.feed = function (lm, vw, vh, now) {
     if (!this.handler || !vw || !vh) return;
-    var bw = this.stage.clientWidth, bh = this.stage.clientHeight;
+    var bw = this.stage.clientWidth, bh = this.stage.clientHeight, contain = this.contain;
     var pts = BODY[this.mode].points.map(function (group) {
       var p = lm ? groupPoint(lm, group) : null;
-      return p ? PF.mapToBox(p.x, p.y, vw, vh, bw, bh, true) : null;
+      return p ? PF.mapToBox(p.x, p.y, vw, vh, bw, bh, true, contain) : null;
     });
     this.update(pts, now || performance.now());
   };
@@ -1158,7 +1207,7 @@ svg{display:block}
       $$('.screen').forEach(function (s) { s.classList.toggle('active', s.id === 'screen-' + id); });
       this.current = id;
       // Camera is switched fully off whenever we leave the camera/game flow
-      if (id === 'welcome' || id === 'select') { Tracker.stop(); document.body.classList.remove('motion'); }
+      if (id === 'welcome' || id === 'select') { Tracker.stop(); document.body.classList.remove('motion', 'mat'); }
       if (!fromHistory) { try { history.pushState({ screen: id }, ''); } catch (e) {} }
       if (id === 'select') this.renderGameList();
       if (id === 'game') requestAnimationFrame(fitStage);
@@ -1219,7 +1268,7 @@ svg{display:block}
             html += '</div>';
           }
           html += '<p class="level-pick-label">Play with</p><div class="mode-pick" role="group" aria-label="Input mode">';
-          [['touch', '👆', 'Touch', 'Tap screen'], ['hands', '🙌', 'Hands', 'Camera · reach'], ['feet', '🦶', 'Feet', 'Camera · step']].forEach(function (m) {
+          [['touch', '👆', 'Touch', 'Tap screen'], ['hands', '🙌', 'Hands', 'Camera · reach'], ['feet', '🦶', 'Feet', 'Camera · step'], ['mat', '🟡', 'Floor', 'Mat · step']].forEach(function (m) {
             html += '<button class="mode" data-action="pick-mode" data-mode="' + m[0] + '" aria-pressed="' + (self.inputMode === m[0]) + '">' +
               '<i aria-hidden="true">' + m[1] + '</i><b>' + m[2] + '</b><small>' + m[3] + '</small></button>';
           });
@@ -1244,9 +1293,14 @@ svg{display:block}
     if (!w || !h) return;
     if (mode === 'touch') { sw = sh = Math.max(200, Math.min(w - 8, h - 8, 460)); zs = sw * 0.31; }
     else { sw = w; sh = h; zs = mode === 'hands' ? Math.min(w, h) * 0.26 : Math.min(w * 0.17, h * 0.28); }
+    if (mode === 'mat' && MatCal.data) {
+      // circle size on screen = size of the real mat circle in the camera picture
+      var v = $('#cam-video'), vw = v.videoWidth || 640, vh = v.videoHeight || 480, sc = Math.min(w / vw, h / vh);
+      zs = Math.max(48, Math.min(Math.min(w, h) * 0.3, 2 * MatCal.data.r * vw * sc));
+    }
     stage.style.width = sw + 'px'; stage.style.height = sh + 'px';
     stage.style.setProperty('--zs', zs + 'px');
-    NinjaController.applyLayout(w > h * 1.15);
+    NinjaController.applyLayout(w > h * 1.15, w, h);
   }
 
   /* =============================================================
@@ -1254,7 +1308,8 @@ svg{display:block}
      ============================================================= */
   var CAM_TIPS = {
     hands: ['📱 Prop the phone up at chest height, screen facing you', '🚶 Stand about 2 metres back', '🙌 We need to see your head, shoulders and both hands', '💡 A bright room works best'],
-    feet: ['📱 Place the phone low, leaning back on a stool or the floor', '🚶 Stand 2–3 metres back', '🦶 We need to see your whole body, down to your feet', '🔄 Turning the phone sideways gives more room to step']
+    feet: ['📱 Place the phone low, leaning back on a stool or the floor', '🚶 Stand 2–3 metres back', '🦶 We need to see your whole body, down to your feet', '🔄 Turning the phone sideways gives more room to step'],
+    mat: ['🟣🔵🟡🟠🩷 Put 5 circles on the floor in these colours (paper plates, coloured paper or chalk), about 40 cm apart', '📱 Stand the phone 2–3 m away, low and tilted down, so it sees all 5 circles', '👆 Tap each circle in the camera picture when asked (one time only)', '🦶 Kids step on the circle with the right answer']
   };
   var SKELETON = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32]];
 
@@ -1271,7 +1326,10 @@ svg{display:block}
     open: function (mode) {
       var self = this;
       this.mode = mode;
-      $('#cam-title').textContent = mode === 'hands' ? 'Hands Setup' : 'Feet Setup';
+      $('#cam-title').textContent = mode === 'hands' ? 'Hands Setup' : mode === 'mat' ? 'Floor Mat Setup' : 'Feet Setup';
+      document.body.classList.toggle('mat', mode === 'mat');
+      $('#cam-redo').style.display = 'none';
+      this.calibrating = -1;
       $('#cam-tips').innerHTML = CAM_TIPS[mode].map(function (t) { return '<li>' + t + '</li>'; }).join('');
       $('#cam-start').disabled = true;
       this.status('Camera is off', '');
@@ -1316,9 +1374,54 @@ svg{display:block}
       var self = this;
       $('#cam-perm').classList.remove('show');
       $('#cam-box').classList.add('tracking');
-      $('#cam-start').disabled = false;
-      this.status('Step back so the camera can see you', '');
       Tracker.onFrame = function (lm, vw, vh) { self.onFrame(lm, vw, vh); };
+      if (this.mode === 'mat') {
+        if (MatCal.load()) { this.calibrating = -1; $('#cam-start').disabled = false; $('#cam-redo').style.display = ''; }
+        else this.startCalibration();
+      } else {
+        $('#cam-start').disabled = false;
+        this.status('Step back so the camera can see you', '');
+      }
+    },
+
+    /* ---- Floor-mat calibration: tap the 5 circles in colour order ---- */
+    calibrating: -1, calPts: [],
+    startCalibration: function () {
+      this.calibrating = 0; this.calPts = [];
+      $('#cam-start').disabled = true; $('#cam-redo').style.display = 'none';
+      $('#cam-box').classList.add('calibrating');
+      this.calPrompt();
+    },
+    calPrompt: function () {
+      var c = MAT_COLORS[this.calibrating], s = $('#cam-status');
+      $('#cam-box').style.setProperty('--cal', c[1]);
+      s.className = 'cam-status';
+      s.innerHTML = '<span class="cal-chip" style="--c:' + c[1] + '"></span>Tap the <b>' + c[0].toUpperCase() + '</b> circle on the floor (' + (this.calibrating + 1) + '/5)';
+    },
+    calTap: function (e) {
+      if (this.calibrating < 0 || UI.current !== 'camera') return;
+      var v = $('#cam-video'), box = $('#cam-box'), r = box.getBoundingClientRect();
+      var p = PF.boxToVideo(e.clientX - r.left, e.clientY - r.top, v.videoWidth || 640, v.videoHeight || 480, r.width, r.height, true, true);
+      if (!p) return;
+      Sound.click();
+      this.calPts.push([p.x, p.y]);
+      this.calibrating++;
+      if (this.calibrating < 5) { this.calPrompt(); return; }
+      MatCal.save(this.calPts, v.videoWidth || 640, v.videoHeight || 480);
+      this.calibrating = -1;
+      box.classList.remove('calibrating');
+      $('#cam-start').disabled = false; $('#cam-redo').style.display = '';
+      Sound.correct();
+      this.status('✅ Mat ready! Tap LET\'S PLAY', 'ok');
+    },
+    drawMat: function (ctx, vw, vh, bw, bh) {
+      var pts = this.calibrating >= 0 ? this.calPts : (MatCal.data ? MatCal.data.pts : []);
+      var rad = MatCal.data && this.calibrating < 0 ? MatCal.data.r * vw * Math.min(bw / vw, bh / vh) : 16;
+      pts.forEach(function (pt, i) {
+        var q = PF.mapToBox(pt[0], pt[1], vw, vh, bw, bh, true, true);
+        ctx.lineWidth = 5; ctx.strokeStyle = MAT_COLORS[i][1]; ctx.fillStyle = 'rgba(255,255,255,.25)';
+        ctx.beginPath(); ctx.arc(q.x, q.y, Math.max(14, rad), 0, 6.283); ctx.fill(); ctx.stroke();
+      });
     },
     status: function (text, kind) { var s = $('#cam-status'); s.textContent = text; s.className = 'cam-status ' + (kind || ''); },
     onFrame: function (lm, vw, vh) {
@@ -1326,7 +1429,8 @@ svg{display:block}
       if (cv.width !== Math.round(bw * dpr)) { cv.width = Math.round(bw * dpr); cv.height = Math.round(bh * dpr); }
       var ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, bw, bh);
       if (lm) {
-        var P = function (i) { return PF.mapToBox(lm[i].x, lm[i].y, vw, vh, bw, bh, true); };
+        var C = this.mode === 'mat';
+        var P = function (i) { return PF.mapToBox(lm[i].x, lm[i].y, vw, vh, bw, bh, true, C); };
         ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(255,255,255,.75)';
         SKELETON.forEach(function (s) {
           if ((lm[s[0]].visibility || 0) < 0.5 || (lm[s[1]].visibility || 0) < 0.5) return;
@@ -1334,9 +1438,15 @@ svg{display:block}
         });
         BODY[this.mode].points.forEach(function (g, k) {
           var p = groupPoint(lm, g); if (!p) return;
-          var q = PF.mapToBox(p.x, p.y, vw, vh, bw, bh, true);
+          var q = PF.mapToBox(p.x, p.y, vw, vh, bw, bh, true, C);
           ctx.fillStyle = k ? '#FF4FA0' : '#22D3EE'; ctx.beginPath(); ctx.arc(q.x, q.y, 12, 0, 6.283); ctx.fill();
         });
+      }
+      if (this.mode === 'mat') {
+        this.drawMat(ctx, vw, vh, bw, bh);
+        if (this.calibrating >= 0) return;                 // keep the "tap the … circle" prompt
+        this.status(bodyVisible(lm, 'mat') ? '✅ Mat ready and we can see your feet! Tap LET\'S PLAY' : '✅ Mat ready! Tap LET\'S PLAY, then stand near the mat', 'ok');
+        return;
       }
       if (bodyVisible(lm, this.mode)) this.status('✅ We can see you! Tap LET\'S PLAY, then get in position', 'ok');
       else this.status(lm ? (this.mode === 'hands' ? 'Show your head, shoulders and both hands' : 'Step back until we can see your feet') : 'Step into the camera view', '');
@@ -1359,7 +1469,8 @@ svg{display:block}
     HINTS: {
       touch: 'Tap a circle to “jump” onto your answer',
       hands: 'Hold your hand on a circle to choose it',
-      feet: 'Step onto a circle and stand still to choose it'
+      feet: 'Step onto a circle and stand still to choose it',
+      mat: 'Stand on the floor circle with the right answer'
     },
 
     init: function () {
@@ -1375,8 +1486,18 @@ svg{display:block}
       this.applyLayout(false);
     },
 
-    applyLayout: function (wide) {
-      var m = this.inputMode, pos = this.LAYOUTS[m === 'hands' && wide ? 'handsWide' : m];
+    applyLayout: function (wide, w, h) {
+      var m = this.inputMode;
+      if (m === 'mat' && MatCal.data && w && h) {
+        // Put each on-screen circle exactly over its real mat circle in the camera picture
+        var v = $('#cam-video'), vw = v.videoWidth || 640, vh = v.videoHeight || 480;
+        this.zones.forEach(function (z, i) {
+          var q = PF.mapToBox(MatCal.data.pts[i][0], MatCal.data.pts[i][1], vw, vh, w, h, true, true);
+          z.style.setProperty('--x', q.x + 'px'); z.style.setProperty('--y', q.y + 'px');
+        });
+        return;
+      }
+      var pos = this.LAYOUTS[m === 'hands' && wide ? 'handsWide' : m === 'mat' ? 'feet' : m];
       this.zones.forEach(function (z, i) { z.style.setProperty('--x', pos[i][0] + '%'); z.style.setProperty('--y', pos[i][1] + '%'); });
     },
 
@@ -1388,7 +1509,7 @@ svg{display:block}
       this.level = level || 1;
       this.inputMode = mode || this.inputMode || 'touch';
       var self = this, camera = this.inputMode !== 'touch';
-      if (camera && !Tracker.running) { CameraSetup.open(this.inputMode); return; }  // camera was switched off
+      if (camera && (!Tracker.running || (this.inputMode === 'mat' && !MatCal.load()))) { CameraSetup.open(this.inputMode); return; }
       this.engine = new PF.NumberNinjaEngine({
         totalQuestions: 10, startLevel: this.level,
         onEvent: function (type, data) { self.onEvent(type, data); }
@@ -1397,10 +1518,12 @@ svg{display:block}
       // Touch + keyboard always work (handy for a helper); camera added in motion modes
       this.inputs.forEach(function (inp) { inp.attach(handler); });
       document.body.classList.toggle('motion', camera);
+      document.body.classList.toggle('mat', this.inputMode === 'mat');
       $('#hint').textContent = this.HINTS[this.inputMode];
       if (camera) {
         this.motion.mode = this.inputMode;
-        this.motion.dwell = this.inputMode === 'feet' ? 500 : 650;
+        this.motion.dwell = this.inputMode === 'hands' ? 650 : 500;
+        this.motion.contain = this.inputMode === 'mat';
         this.motion.attach(handler);
         Tracker.onFrame = function (lm, vw, vh) { self.motion.feed(lm, vw, vh); };
         var gv = $('#game-video'); if (gv.srcObject && gv.paused) gv.play().catch(function () {});
@@ -1421,12 +1544,21 @@ svg{display:block}
       $('#st-score').textContent = '0'; $('#st-level').textContent = this.level;
       $('#st-answered').textContent = '0/10'; $('#st-correct').textContent = '0';
       $$('#dots .dot').forEach(function (d) { d.className = 'dot'; });
+      $('#legend').innerHTML = MAT_COLORS.map(function (c) { return '<span class="chip empty" style="--c:' + c[1] + '"><small>' + c[0] + '</small>?</span>'; }).join('');
     },
+
+    /** Floor-mat mode: big "colour = number" chips above the camera view. */
+    renderLegend: function (options) {
+      $('#legend').innerHTML = MAT_COLORS.map(function (c, i) {
+        return '<span class="chip" style="--c:' + c[1] + '"><small>' + c[0] + '</small>' + options[i] + '</span>';
+      }).join('');
+    },
+    legendMark: function (i, cls) { var c = $$('#legend .chip')[i]; if (c) c.classList.add(cls); },
 
     /** 5-4-3-2-1 so the child can walk back from the phone. */
     countdown: function (n, done) {
       var self = this, el = $('#countdown');
-      var msg = this.inputMode === 'hands' ? 'Step back & raise your hands!' : 'Step back so we see your feet!';
+      var msg = this.inputMode === 'hands' ? 'Step back & raise your hands!' : this.inputMode === 'mat' ? 'Stand next to the mat!' : 'Step back so we see your feet!';
       $('#presence').classList.remove('show');
       var tick = function (k) {
         if (k === 0) { el.classList.remove('show'); Sound.levelUp(); done(); return; }
@@ -1482,6 +1614,7 @@ svg{display:block}
         z.setAttribute('aria-label', 'Answer ' + v);
       });
       stage.classList.remove('locked', 'waiting');
+      if (this.inputMode === 'mat') this.renderLegend(q.options);
       this.retrigger(stage, 'deal');
       this.retrigger($('#question-card'), 'enter');
       this.updateStats(d.stats, false);
@@ -1526,6 +1659,7 @@ svg{display:block}
       var self = this, zone = this.zones[d.index];
       $('#stage').classList.add('locked');
       zone.classList.add('correct');
+      this.legendMark(d.index, 'ok');
       this.zones.forEach(function (z, i) { if (i !== d.index) z.classList.add('dim'); });
       this.sparkle(zone);
       Sound.correct();
@@ -1548,6 +1682,7 @@ svg{display:block}
     onWrong: function (d) {
       var self = this, zone = this.zones[d.index];
       zone.classList.add('wrong');
+      this.legendMark(d.index, 'no');
       Sound.wrong();
       if (navigator.vibrate) try { navigator.vibrate([30, 40, 30]); } catch (e) {}
       this.showFeedback('Oops! Try Again!', 'bad', 1300);
@@ -1629,6 +1764,7 @@ svg{display:block}
     },
     'cam-start': function () { Sound.unlock(); Sound.click(); NinjaController.start(UI.startLevel, CameraSetup.mode); },
     'cam-allow': function () { Sound.unlock(); Sound.click(); CameraSetup.begin(); },
+    'cam-redo': function () { Sound.click(); CameraSetup.startCalibration(); },
     'cam-touch': function () { Sound.unlock(); Sound.click(); Tracker.stop(); NinjaController.start(UI.startLevel, 'touch'); },
     'camera-back': function () { Sound.click(); UI.show('select'); },
     'restart': function () {
@@ -1655,6 +1791,9 @@ svg{display:block}
     else if (UI.current === 'camera') UI.show('select', true);
     else if (UI.current === 'complete' || UI.current === 'select') UI.show('welcome', true);
   });
+
+  /* Floor-mat calibration taps on the camera picture */
+  $('#cam-box').addEventListener('pointerdown', function (e) { CameraSetup.calTap(e); });
 
   /* Resize handling for different Android screen sizes / rotation */
   if (window.ResizeObserver) new ResizeObserver(fitStage).observe($('#stage-wrap'));
